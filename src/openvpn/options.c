@@ -915,6 +915,10 @@ uninit_options(struct options *o)
     {
         CLEAR(*o->connection_list);
     }
+    if (o->peer_list)
+    {
+        CLEAR(*o->peer_list);
+    }
     if (o->remote_list)
     {
         CLEAR(*o->remote_list);
@@ -1407,20 +1411,20 @@ alloc_local_entry(struct connection_entry *ce, const msglvl_t msglevel, struct g
     return e;
 }
 
+
 static struct connection_list *
-alloc_connection_list_if_undef(struct options *options)
+alloc_connection_list_if_undef(struct options *options, struct connection_list **connection_list)
 {
-    if (!options->connection_list)
+    if (!*connection_list)
     {
-        ALLOC_OBJ_CLEAR_GC(options->connection_list, struct connection_list, &options->gc);
+        ALLOC_OBJ_CLEAR_GC(*connection_list, struct connection_list, &options->gc);
     }
-    return options->connection_list;
+    return *connection_list;
 }
 
 static struct connection_entry *
-alloc_connection_entry(struct options *options, const msglvl_t msglevel)
+alloc_connection_list_entry(struct options *options, struct connection_list *l, const msglvl_t msglevel)
 {
-    struct connection_list *l = alloc_connection_list_if_undef(options);
     struct connection_entry *e;
 
     if (l->len == l->capacity)
@@ -1442,6 +1446,21 @@ alloc_connection_entry(struct options *options, const msglvl_t msglevel)
     l->array[l->len++] = e;
     return e;
 }
+
+static struct connection_entry *
+alloc_connection_entry(struct options *options, const msglvl_t msglevel)
+{
+    struct connection_list *l = alloc_connection_list_if_undef(options, &options->connection_list);
+    return alloc_connection_list_entry(options, l, msglevel);
+}
+
+static struct connection_entry *
+alloc_peer_entry(struct options *options, const msglvl_t msglevel)
+{
+    struct connection_list *l = alloc_connection_list_if_undef(options, &options->peer_list);
+    return alloc_connection_list_entry(options, l, msglevel);
+}
+
 
 static struct remote_list *
 alloc_remote_list_if_undef(struct options *options)
@@ -4612,6 +4631,31 @@ add_option(struct options *options, char *p[], bool is_inline, const char *file,
                 uninit_options(&sub);
                 goto err;
             }
+            *e = sub.ce;
+            gc_transfer(&options->gc, &sub.gc);
+            uninit_options(&sub);
+        }
+    }
+    else if (streq(p[0], "peer") && !p[2])
+    {
+        VERIFY_PERMISSION(OPT_P_GENERAL | OPT_P_INLINE);
+        if (is_inline)
+        {
+            struct options sub;
+            struct connection_entry *e;
+            init_options(&sub);
+
+            read_config_string("[PEER-OPTIONS]", &sub, p[1], msglevel, OPT_P_CONNECTION,
+                               option_types_found, es);
+
+            if (!sub.ce.remote)
+            {
+                msg(msglevel,
+                    "Each 'connection' block must contain exactly one 'remote' directive");
+                uninit_options(&sub);
+                goto err;
+            }
+            e = alloc_peer_entry(options, msglevel);
             *e = sub.ce;
             gc_transfer(&options->gc, &sub.gc);
             uninit_options(&sub);

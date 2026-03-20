@@ -248,7 +248,7 @@ show_http_proxy_options(const struct http_proxy_options *o)
 }
 
 static void
-show_connection_entry(const struct connection_entry *o)
+show_local_list(const struct connection_entry *o)
 {
     /* Display the global proto only in client mode or with no '--local'*/
     if (o->local_list->len == 1)
@@ -263,6 +263,11 @@ show_connection_entry(const struct connection_entry *o)
             o->local_list->array[i]->port,
             proto2ascii(o->local_list->array[i]->proto, o->af, false));
     }
+}
+
+static void
+show_connection_entry(const struct connection_entry *o)
+{
     SHOW_STR(remote);
     SHOW_STR(remote_port);
     SHOW_BOOL(remote_float);
@@ -303,6 +308,19 @@ show_connection_entry(const struct connection_entry *o)
     SHOW_STR_INLINE(tls_crypt_v2_file);
 }
 
+static void
+show_peer_entries(const struct options *o)
+{
+    if (o->peer_list)
+    {
+        const struct connection_list *l = o->peer_list;
+        for (int i = 0; i < l->len; ++i)
+        {
+            msg(D_SHOW_PARMS, "Peer entry [%d]:", i);
+            show_connection_entry(l->array[i]);
+        }
+    }
+}
 
 static void
 show_connection_entries(const struct options *o)
@@ -314,12 +332,14 @@ show_connection_entries(const struct options *o)
         for (i = 0; i < l->len; ++i)
         {
             msg(D_SHOW_PARMS, "Connection profiles [%d]:", i);
+            show_local_list(l->array[i]);
             show_connection_entry(l->array[i]);
         }
     }
     else
     {
         msg(D_SHOW_PARMS, "Connection profiles [default]:");
+        show_local_list(&o->ce);
         show_connection_entry(&o->ce);
     }
     msg(D_SHOW_PARMS, "Connection profiles END");
@@ -365,6 +385,7 @@ show_settings(const struct options *o)
 
     SHOW_INT(connect_retry_max);
     show_connection_entries(o);
+    show_peer_entries(o);
 
     SHOW_BOOL(remote_random);
 

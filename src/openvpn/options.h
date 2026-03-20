@@ -293,6 +293,7 @@ struct options
     int connect_retry_max;
     struct connection_entry ce;
     struct connection_list *connection_list;
+    struct connection_list *peer_list;
 
     struct remote_list *remote_list;
     /* Do not advance the connection or remote addr list */
@@ -775,6 +776,8 @@ struct options
 #define OPT_P_PUSH_MTU        (1u << 30)
 #define OPT_P_ROUTE_TABLE     (1u << 31)
 #define OPT_P_ACC             (1ull << 32)
+#define OPT_P_PEER            (1ull << 33)
+
 
 /* Options allowed in the normal configuration file (vs pushed options or in ccd files) */
 #define OPT_P_DEFAULT (~(OPT_P_INSTANCE | OPT_P_PULL_MODE | OPT_P_PEER_ID | OPT_P_ACC))
