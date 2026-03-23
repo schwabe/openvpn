@@ -102,7 +102,7 @@ void reset_coarse_timers(struct context *c);
 bool do_deferred_options(struct context *c, const uint64_t found, const bool is_update);
 
 void inherit_context_child(struct context *dest, const struct context *src,
-                           struct link_socket *sock);
+                           struct link_socket *sock, bool peer_connection);
 
 void inherit_context_top(struct context *dest, const struct context *src);
 

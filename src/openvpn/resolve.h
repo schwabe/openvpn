@@ -47,6 +47,7 @@
 #define GETADDR_RANDOMIZE               (1u << 9)
 #define GETADDR_PASSIVE                 (1u << 10)
 #define GETADDR_DATAGRAM                (1u << 11)
+#define GETADDR_FORCE_FAMILY            (1u << 12)
 
 #define GETADDR_CACHE_MASK (GETADDR_DATAGRAM | GETADDR_PASSIVE)
 

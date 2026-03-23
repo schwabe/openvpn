@@ -107,6 +107,8 @@ struct local_entry
 
 struct connection_entry
 {
+    /* TODO: actually check */
+    bool peer_connection_initiated;
     struct local_list *local_list;
     int proto;
     sa_family_t af;
@@ -780,7 +782,7 @@ struct options
 
 
 /* Options allowed in the normal configuration file (vs pushed options or in ccd files) */
-#define OPT_P_DEFAULT (~(OPT_P_INSTANCE | OPT_P_PULL_MODE | OPT_P_PEER_ID | OPT_P_ACC))
+#define OPT_P_DEFAULT (~(OPT_P_INSTANCE | OPT_P_PULL_MODE | OPT_P_PEER_ID | OPT_P_PEER | OPT_P_ACC))
 
 #define PULL_DEFINED(opt) ((opt)->pull)
 

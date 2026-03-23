@@ -365,6 +365,13 @@ dco_check_startup_option(msglvl_t msglevel, const struct options *o)
         }
     }
 
+    if (o->peer_list)
+    {
+        msg(msglevel, "Note: peer connections require asymmetric peer-id, "
+                      "disabling data channel offload");
+        return false;
+    }
+
 #if defined(_WIN32)
     if ((o->mode == MODE_SERVER) && !dco_win_supports_multipeer())
     {

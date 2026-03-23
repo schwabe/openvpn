@@ -43,7 +43,7 @@ multi_create_instance_tcp(struct multi_context *m, struct link_socket *sock)
     struct gc_arena gc = gc_new();
     struct multi_instance *mi = NULL;
 
-    mi = multi_create_instance(m, NULL, sock);
+    mi = multi_create_instance(m, NULL, sock, false);
     if (mi)
     {
         mi->real.proto = sock->info.proto;

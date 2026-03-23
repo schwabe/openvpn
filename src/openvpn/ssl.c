@@ -2495,7 +2495,7 @@ key_method_2_read(struct buffer *buf, struct tls_multi *multi, struct tls_sessio
         setenv_del(session->opt->es, "exported_keying_material");
     }
 
-    if (!session->opt->server && !session->opt->pull && ks->key_id == 0)
+    if (!session->opt->server && !session->opt->pull && ks->key_id == 0 && session->opt->mode != MODE_SERVER)
     {
         /* We are a p2p tls-client without pull, enable common
          * protocol options */

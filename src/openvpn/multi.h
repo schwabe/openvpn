@@ -222,6 +222,9 @@ struct multi_context
      */
     struct event_timeout stale_routes_check_et;
 
+    /** Timer object for peer connection check */
+    struct event_timeout peer_connection_et;
+
 #ifdef ENABLE_ASYNC_PUSH
     /* mapping between inotify watch descriptors and multi_instances */
     struct hash *inotify_watchers;
@@ -277,7 +280,8 @@ const char *multi_instance_string(const struct multi_instance *mi, bool null, st
 
 struct multi_instance *multi_create_instance(struct multi_context *m,
                                              const struct mroute_addr *real,
-                                             struct link_socket *sock);
+                                             struct link_socket *sock,
+                                             bool peer_connection);
 
 void multi_close_instance(struct multi_context *m, struct multi_instance *mi, bool shutdown);
 

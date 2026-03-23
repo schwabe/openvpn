@@ -419,6 +419,13 @@ multi_init(struct context *t)
         event_timeout_init(&m->stale_routes_check_et, t->options.stale_routes_check_interval, 0);
     }
 
+    if (t->options.connection_list)
+    {
+        /* For now we will check every 7s. Might later add an option
+         * to change the interval as a user */
+        event_timeout_init(&m->peer_connection_et, 7, now);
+    }
+
     m->deferred_shutdown_signal.signal_received = 0;
 }
 
@@ -724,7 +731,7 @@ multi_uninit(struct multi_context *m)
  */
 struct multi_instance *
 multi_create_instance(struct multi_context *m, const struct mroute_addr *real,
-                      struct link_socket *sock)
+                      struct link_socket *sock, bool peer_connection)
 {
     struct gc_arena gc = gc_new();
     struct multi_instance *mi;
@@ -745,7 +752,7 @@ multi_create_instance(struct multi_context *m, const struct mroute_addr *real,
         generate_prefix(mi);
     }
 
-    inherit_context_child(&mi->context, &m->top, sock);
+    inherit_context_child(&mi->context, &m->top, sock, peer_connection);
     if (IS_SIG(&mi->context))
     {
         goto err;
@@ -756,7 +763,7 @@ multi_create_instance(struct multi_context *m, const struct mroute_addr *real,
     if (m->assigned_peer_ids >= m->max_clients)
     {
         msg(D_MULTI_ERRORS,
-            "MULTI: new incoming connection would exceed maximum number of clients (%u)",
+            "MULTI: new connection would exceed maximum number of clients (%d)",
             m->max_clients);
         goto err;
     }
@@ -1800,7 +1807,7 @@ multi_client_set_protocol_options(struct context *c)
 
     /* Print a warning if we detect the client being in P2P mode. The
      * negotiations will be otherwise compatible */
-    if (proto & IV_PROTO_NCP_P2P)
+    if (proto & IV_PROTO_NCP_P2P && !cm_mode_peer(c->mode))
     {
         multi_client_set_protocol_warnings_p2p(c);
     }
@@ -2538,6 +2545,19 @@ multi_client_connect_real_addr(struct multi_context *m, struct multi_instance *m
         return CC_RET_SUCCEEDED;
     }
 
+    if (cm_mode_peer(mi->context.mode))
+    {
+        /* If we have a multi client instance it should already be assigned
+         * to its address in its creation */
+        bool address_assigned = hash_lookup(m->hash, &mi->real) == mi;
+        if (!address_assigned)
+        {
+            msg(D_MULTI_ERRORS, "MULTI: Address for client connection is "
+                                "not correctly set up. Terminating connection");
+        }
+        return address_assigned ? CC_RET_SUCCEEDED : CC_RET_FAILED;
+    }
+
     /* If the address is already taken up by another client we fail the new
      * connection */
     if (!multi_check_dest_addr_allowed(m, mi, &mi->real))
@@ -2551,6 +2571,30 @@ multi_client_connect_real_addr(struct multi_context *m, struct multi_instance *m
     ASSERT(!mi->did_real_hash);
     ASSERT(hash_add(m->hash, &mi->real, mi, false));
     mi->did_real_hash = true;
+    return CC_RET_SUCCEEDED;
+}
+
+/**
+ * This checks if all the conditions of an outgoing peer connection are met.
+ */
+static enum client_connect_return
+multi_client_connect_peer(struct multi_context *m, struct multi_instance *mi,
+                          bool deferred, uint64_t *option_types_found)
+{
+    if (!cm_mode_peer(mi->context.mode))
+    {
+        return CC_RET_SUCCEEDED;
+    }
+
+    struct tls_multi *multi = mi->context.c2.tls_multi;
+    if (!multi->use_asymmetric_peer_id)
+    {
+        msg(D_MULTI_ERRORS, "Connecting to another server/peer requires "
+                            "asymmetric peer-id support. The peer lacks this "
+                            "support. Terminating connection.");
+        return CC_RET_FAILED;
+    }
+
     return CC_RET_SUCCEEDED;
 }
 
@@ -2648,6 +2692,7 @@ typedef enum client_connect_return (*multi_client_connect_handler)(
     uint64_t *option_types_found);
 
 static const multi_client_connect_handler client_connect_handlers[] = {
+    multi_client_connect_peer,
     multi_client_connect_real_addr,
     multi_client_connect_compress_migrate,
     multi_client_connect_source_ccd,
@@ -3872,6 +3917,186 @@ stale_route_check_trigger(struct multi_context *m)
     return event_timeout_trigger(&m->stale_routes_check_et, &null, ETT_DEFAULT);
 }
 
+static bool
+peer_connection_trigger(struct multi_context *m)
+{
+    struct timeval null;
+    CLEAR(null);
+    return event_timeout_trigger(&m->peer_connection_et, &null, ETT_DEFAULT);
+}
+
+static bool
+multi_resolve_peer_addr(struct connection_entry *ce, struct mroute_addr *real, struct openvpn_sockaddr *sa,
+                        bool have_udp4, bool have_udp6)
+{
+    unsigned int flags = GETADDR_RESOLVE | GETADDR_WARN_ON_SIGNAL;
+    if (proto_is_dgram(ce->proto))
+    {
+        if (!have_udp6 && !have_udp4)
+        {
+            msg(M_INFO, "Cannot connect to %s:%s: no UDP sockets available", ce->remote, ce->remote_port);
+            return false;
+        }
+        flags |= GETADDR_DATAGRAM;
+    }
+
+    if (have_udp6 && !have_udp4)
+    {
+        /* The address family needs to match the socket address family. If we only
+         * have IPv6 sockets, we force IPv6 mapped IPv4 address with this. For
+         * TCP client, we create new sockets and don't have to worry about this */
+        flags |= GETADDR_FORCE_FAMILY;
+    }
+
+    struct addrinfo *ai;
+    int status = openvpn_getaddrinfo(flags, ce->remote, ce->remote_port, 0,
+                                     NULL, AF_INET6, &ai);
+
+    bool ret = false;
+    if (status != 0)
+    {
+        msg(M_INFO, "Failure to resolve %s:%s as peer address. Currently only "
+                    "literal IP/IPv6 addresses are supported",
+            ce->remote, ce->remote_port);
+        goto error;
+    }
+
+    mroute_addr_init(real);
+    real->proto = proto_is_dgram(ce->proto) ? PROTO_UDP : PROTO_TCP;
+
+    if (ai->ai_family == AF_INET)
+    {
+        struct sockaddr_in *sin = (struct sockaddr_in *)ai->ai_addr;
+        sa->addr.in4 = *sin;
+    }
+    else if (ai->ai_family == AF_INET6)
+    {
+        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)ai->ai_addr;
+        sa->addr.in6 = *sin6;
+    }
+    else
+    {
+        ASSERT(0);
+    }
+
+    if (!mroute_extract_openvpn_sockaddr(real, sa, true))
+    {
+        msg(M_INFO, "Failure to convert resolve result for  %s:%s", ce->remote, ce->remote_port);
+        goto error;
+    }
+
+    ret = true;
+
+error:
+    freeaddrinfo(ai);
+    return ret;
+}
+
+static void
+multi_create_peer_instance(struct multi_context *m, struct connection_entry *ce)
+{
+    struct mroute_addr real;
+    struct openvpn_sockaddr sa = { 0 };
+
+    /* Remember if we have a udp4 and udp6 link sockets */
+    struct link_socket *udp4_link_sock = NULL;
+    struct link_socket *udp6_link_sock = NULL;
+
+    /* Check what kind of UDP sockets we have. Currently this takes the first
+     * UDP socket with AF_INET and first AF_INET6. We might later consider
+     * giving the user a finer control about the outgoing socket selection.
+     */
+    for (int i = 0; i < m->top.c1.link_sockets_num; i++)
+    {
+        struct addrinfo *bindlocal = m->top.c1.link_socket_addrs[i].bind_local;
+        if (!udp6_link_sock && bindlocal->ai_family == AF_INET6 && bindlocal->ai_socktype == SOCK_DGRAM)
+        {
+            udp6_link_sock = m->top.c2.link_sockets[i];
+        }
+        if (!udp4_link_sock && bindlocal->ai_family == AF_INET && bindlocal->ai_socktype == SOCK_DGRAM)
+        {
+            udp4_link_sock = m->top.c2.link_sockets[i];
+        }
+    }
+
+    /* Check if we can resolve the remote address. This method will already
+     * print warnings if it cannot resolve, so just return here when it fails */
+    if (!multi_resolve_peer_addr(ce, &real, &sa, (udp4_link_sock != NULL), (udp6_link_sock != NULL)))
+    {
+        return;
+    }
+
+    struct multi_instance *existing_mi = hash_lookup(m->hash, &real);
+    if (existing_mi)
+    {
+        msg(D_MULTI_LOW, "Cannot establish connection to %s:%s. Client or peer "
+                         "instance with this IP and port already exists",
+            ce->remote, ce->remote_port);
+        return;
+    }
+
+    struct link_socket *link_sock = NULL;
+
+    if (proto_is_dgram(ce->proto) && (real.type & MR_ADDR_MASK) == MR_ADDR_IPV4)
+    {
+        link_sock = udp4_link_sock;
+    }
+    else if (proto_is_dgram(ce->proto) && (real.type & MR_ADDR_MASK) == MR_ADDR_IPV6)
+    {
+        link_sock = udp6_link_sock;
+    }
+
+    if (!link_sock)
+    {
+        msg(D_MULTI_LOW, "Cannot determine outgoing socket for %s:%s %s.",
+            ce->remote, ce->remote_port, proto2ascii(ce->proto, sa.addr.sa.sa_family, true));
+        return;
+    }
+
+    struct multi_instance *mi = multi_create_instance(m, &real, link_sock, true);
+
+    if (!mi)
+    {
+        msg(D_MULTI_LOW, "Cannot create multi instance for %s:%s %s.",
+            ce->remote, ce->remote_port, proto2ascii(ce->proto, sa.addr.sa.sa_family, true));
+        return;
+    }
+
+    multi_assign_peer_id(m, mi);
+
+    /* todo check */
+    mi->did_real_hash = true;
+    ASSERT(hash_add(m->hash, &mi->real, mi, false));
+
+
+    /* This should be probably handled by setting link_socket_info while
+     * creating the multi_instance */
+    struct key_state *ks = &mi->context.c2.tls_multi->session[TM_INITIAL].key[KS_PRIMARY];
+    ks->remote_addr.dest = sa;
+
+    mi->context.c2.tls_multi->n_sessions++;
+    ce->peer_connection_initiated = true;
+}
+
+static void
+check_peer_connections(struct multi_context *m)
+{
+    /* If no peers are configured, there is nothing to do */
+    if (!m->top.options.peer_list)
+    {
+        return;
+    }
+
+    for (int i = 0; i < m->top.options.peer_list->len; i++)
+    {
+        struct connection_entry *ce = m->top.options.peer_list->array[i];
+        if (!ce->peer_connection_initiated)
+        {
+            multi_create_peer_instance(m, ce);
+        }
+    }
+}
+
 /*
  * Process timers in the top-level context
  */
@@ -3901,6 +4126,12 @@ multi_process_per_second_timers_dowork(struct multi_context *m)
     if (m->top.options.stale_routes_check_interval && stale_route_check_trigger(m))
     {
         check_stale_routes(m);
+    }
+
+    /* Should we check for mesh peers that need to connect? */
+    if (m->top.options.connection_list && peer_connection_trigger(m))
+    {
+        check_peer_connections(m);
     }
 }
 

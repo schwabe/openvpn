@@ -155,7 +155,7 @@ openvpn_getaddrinfo(unsigned int flags, const char *hostname, const char *servna
 
     /* if hostname is not set, we want to bind to 'ANY', with
      * the correct address family - v4-only or v6/v6-dual-stack */
-    if (!hostname)
+    if (!hostname  || (flags & GETADDR_FORCE_FAMILY))
     {
         hints.ai_family = ai_family;
     }

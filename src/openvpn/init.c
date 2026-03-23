@@ -4854,12 +4854,19 @@ close_instance(struct context *c)
 }
 
 void
-inherit_context_child(struct context *dest, const struct context *src, struct link_socket *sock)
+inherit_context_child(struct context *dest, const struct context *src, struct link_socket *sock, bool peer_connection)
 {
     CLEAR(*dest);
 
     /* proto_is_dgram will ASSERT(0) if proto is invalid */
-    dest->mode = proto_is_dgram(sock->info.proto) ? CM_CHILD_UDP : CM_CHILD_TCP;
+    if (peer_connection)
+    {
+        dest->mode = proto_is_dgram(sock->info.proto) ? CM_PEER_UDP : CM_PEER_TCP;
+    }
+    else
+    {
+        dest->mode = proto_is_dgram(sock->info.proto) ? CM_CHILD_UDP : CM_CHILD_TCP;
+    }
 
     dest->gc = gc_new();
 
@@ -4889,6 +4896,12 @@ inherit_context_child(struct context *dest, const struct context *src, struct li
     options_detach(&dest->options);
 
     dest->c2.event_set = src->c2.event_set;
+
+    if (peer_connection)
+    {
+        dest->options.tls_client = true;
+        dest->options.tls_server = false;
+    }
 
     if (dest->mode == CM_CHILD_TCP)
     {
@@ -4929,7 +4942,7 @@ inherit_context_child(struct context *dest, const struct context *src, struct li
         ALLOC_OBJ_GC(dest->c2.link_socket_infos[0], struct link_socket_info, &dest->gc);
         *dest->c2.link_socket_infos[0] = sock->info;
 
-        /* locally override some link_socket_info fields */
+        /* locally override some link_socket_info fields. FIXME: copy from right socket?! */
         dest->c2.link_socket_infos[0]->lsa = &dest->c1.link_socket_addrs[0];
         dest->c2.link_socket_infos[0]->connection_established = false;
     }

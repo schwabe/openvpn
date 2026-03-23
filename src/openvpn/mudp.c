@@ -274,7 +274,7 @@ handle_connection_attempt(struct multi_context *m,
              * connect-freq but not against connect-freq-initial */
             reflect_filter_rate_limit_decrease(m->initial_rate_limiter);
 
-            mi = multi_create_instance(m, real, sock);
+            mi = multi_create_instance(m, real, sock, false);
             if (mi)
             {
                 multi_assign_peer_id(m, mi);
@@ -324,8 +324,8 @@ multi_get_instance_udp_real(struct multi_context *m, const struct mroute_addr *r
 }
 
 
-static struct multi_instance *
-multi_get_instance_udp_control(struct multi_context *m)
+static inline struct session_id
+multi_get_extract_sesison_id(struct multi_context *m)
 {
     /* Copy buffer, to a tmp buffer, so that reading the session does not
      * modify the internal pointers */
@@ -338,7 +338,18 @@ multi_get_instance_udp_control(struct multi_context *m)
 
     struct session_id sid = { 0 };
     session_id_read(&sid, &tmp);
+    return sid;
+}
 
+
+static struct multi_instance *
+multi_get_instance_udp_control(struct multi_context *m)
+{
+    /* Copy buffer, to a tmp buffer, so that reading the sesison does not
+     * modify the internal pointers */
+
+
+    const struct session_id sid = multi_get_extract_sesison_id(m);
     const struct hash_element *he_sid = multi_hash_sid_lookup(m, &sid);
 
     if (he_sid)
@@ -380,7 +391,16 @@ multi_get_instance_udp_data(struct multi_context *m, bool *floated,
                 == sock->info.proto)
             {
                 mi = m->instances[peer_id];
-                *floated = !link_socket_actual_match(&mi->context.c2.from, &m->top.c2.from);
+
+                /* FIXME:figure out if we want to setup from at the right place */
+                if (mi->context.c2.from.dest.addr.sa.sa_family == 0)
+                {
+                    *floated = true;
+                }
+                else
+                {
+                    *floated = !link_socket_actual_match(&mi->context.c2.from, &m->top.c2.from);
+                }
 
                 if (*floated)
                 {
@@ -401,6 +421,44 @@ multi_get_instance_udp_data(struct multi_context *m, bool *floated,
         return multi_get_instance_udp_real(m, real);
     }
     return NULL;
+}
+
+static struct multi_instance *
+multi_get_instance_udp_peer(struct multi_context *m, struct mroute_addr *real)
+{
+    /* If we have an outgoing connection we need to look it
+     * up some way. Since this might be a tls-crypt-v2 session,
+     * we would need the tls-crypt-v2 key before decrypting
+     * the packet, so we fall back to a simple lookup by address
+     * here */
+    struct multi_instance *mi = multi_get_instance_udp_real(m, real);
+    if (!mi)
+    {
+        return NULL;
+    }
+
+    const struct key_state *ks = get_primary_key(mi->context.c2.tls_multi);
+    ASSERT(ks);
+    if (session_id_defined(&ks->session_id_remote))
+    {
+        struct gc_arena gc = gc_new();
+        msg(D_MULTI_MEDIUM, "Peer connection: Peer already has established "
+                            "session id %s.",
+            mroute_addr_print(real, &gc));
+        gc_free(&gc);
+        return NULL;
+    }
+    /* we now just assume that this a possible session id for the session
+     * and therefore add the hash of the remote session id to the hash map */
+
+    /* We might have had another reset packet before */
+    if (session_id_defined(&mi->sid_hashed_value))
+    {
+        multi_hash_sid_remove(m, &mi->sid_hashed_value);
+    }
+    struct session_id sid = multi_get_extract_sesison_id(m);
+    multi_hash_sid_add(m, &sid, mi);
+    return mi;
 }
 
 struct multi_instance *
@@ -444,7 +502,14 @@ multi_get_create_instance_udp(struct multi_context *m, bool *floated, struct lin
          * packets can create a session. Data packets cannot */
         if (!mi)
         {
-            mi = handle_connection_attempt(m, sock, &real);
+            if (op != P_CONTROL_HARD_RESET_SERVER_V2)
+            {
+                mi = handle_connection_attempt(m, sock, &real);
+            }
+            else
+            {
+                mi = multi_get_instance_udp_peer(m, &real);
+            }
         }
     }
 
