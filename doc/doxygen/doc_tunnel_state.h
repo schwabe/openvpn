@@ -127,8 +127,9 @@
  * To distinguish this object from other instances of the same type, its
  * \c context.mode value is set to \c CM_TOP.  Other \c context objects,
  * which do represent active VPN tunnels, have a \c context.mode set to \c
- * CM_CHILD_UDP or \c CM_CHILD_TCP, depending on the external transport
- * protocol.
+ * CM_CHILD_UDP, \c CM_CHILD_TCP, \C CM_PEER_UDP, or \c CM_PEER_TCP,
+ * depending on the external transport protocol and which side initiated
+ * the tunnel.
  *
  * During initialization, \c tunnel_server() creates a \c multi_context
  * structure, which is initialized according to the configuration stored

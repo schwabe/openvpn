@@ -633,7 +633,7 @@ dco_multi_add_new_peer(const struct multi_context *m, struct multi_instance *mi)
     const socket_descriptor_t sd = c->c2.link_sockets[0]->sd;
 
 
-    if (c->mode == CM_CHILD_TCP)
+    if (cm_mode_child_tcp(c->mode))
     {
         /* the remote address will be inferred from the TCP socket endpoint */
         remoteaddr = NULL;

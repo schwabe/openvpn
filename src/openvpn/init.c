@@ -2791,16 +2791,13 @@ socket_restart_pause(struct context *c)
     int sec = 2;
     int backoff = 0;
 
-    switch (c->mode)
+    if (c->mode == CM_TOP)
     {
-        case CM_TOP:
-            sec = 1;
-            break;
-
-        case CM_CHILD_UDP:
-        case CM_CHILD_TCP:
-            sec = c->options.ce.connect_retry_seconds;
-            break;
+        sec = 1;
+    }
+    else if (cm_mode_child(c->mode))
+    {
+        sec = c->options.ce.connect_retry_seconds;
     }
 
 #ifdef ENABLE_DEBUG
@@ -2816,7 +2813,7 @@ socket_restart_pause(struct context *c)
     }
 
     /* Slow down reconnection after 5 retries per remote -- for TCP client or UDP tls-client only */
-    if (c->mode == CM_CHILD_TCP || (c->options.ce.proto == PROTO_UDP && c->options.tls_client))
+    if (cm_mode_child_tcp(c->mode) || (c->options.ce.proto == PROTO_UDP && c->options.tls_client))
     {
         backoff = (c->options.unsuccessful_attempts / c->options.connection_list->len) - 4;
         if (backoff > 0)
@@ -3340,6 +3337,11 @@ do_init_crypto_tls(struct context *c, const unsigned int flags)
     else if (options->pull) /* pull clients send some details */
     {
         to.push_peer_info_detail = 2;
+    }
+    else if (c->mode == CM_PEER_TCP || c->mode == CM_PEER_UDP)
+    {
+        /* connection initiated by us that requires pushing some information */
+        to.push_peer_info_detail = 1;
     }
     else if (options->mode == MODE_SERVER) /* server: no peer info at all */
     {
@@ -4474,7 +4476,6 @@ static void
 init_instance(struct context *c, const struct env_set *env, const unsigned int flags)
 {
     const struct options *options = &c->options;
-    const bool child = (c->mode == CM_CHILD_TCP || c->mode == CM_CHILD_UDP);
 
     /* init garbage collection level */
     gc_init(&c->c2.gc);
@@ -4566,7 +4567,7 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
     }
 
     /* reset OCC state */
-    if (c->mode == CM_P2P || child)
+    if (c->mode == CM_P2P || cm_mode_child(c->mode))
     {
         c->c2.occ_op = occ_reset_op();
     }
@@ -4576,7 +4577,7 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
     {
         do_event_set_init(c, SHAPER_DEFINED(&c->options));
     }
-    else if (c->mode == CM_CHILD_TCP)
+    else if (cm_mode_child_tcp(c->mode))
     {
         do_event_set_init(c, false);
     }
@@ -4585,14 +4586,14 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
     init_proxy(c);
 
     /* allocate our socket object */
-    if (c->mode == CM_P2P || c->mode == CM_TOP || c->mode == CM_CHILD_TCP)
+    if (c->mode == CM_P2P || c->mode == CM_TOP || cm_mode_child_tcp(c->mode))
     {
         do_link_socket_new(c);
     }
 
 #ifdef ENABLE_FRAGMENT
     /* initialize internal fragmentation object */
-    if (options->ce.fragment && (c->mode == CM_P2P || child))
+    if (options->ce.fragment && (c->mode == CM_P2P || cm_mode_child(c->mode)))
     {
         c->c2.fragment = fragment_init(&c->c2.frame);
     }
@@ -4609,12 +4610,12 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
         {
             crypto_flags = CF_LOAD_PERSISTED_PACKET_ID | CF_INIT_TLS_MULTI;
         }
-        else if (child)
+        else if (cm_mode_child(c->mode))
         {
             crypto_flags = CF_INIT_TLS_MULTI;
         }
         do_init_crypto(c, crypto_flags);
-        if (IS_SIG(c) && !child)
+        if (IS_SIG(c) && !cm_mode_child(c->mode))
         {
             goto sig;
         }
@@ -4622,7 +4623,7 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
 
 #ifdef USE_COMP
     /* initialize compression library. */
-    if (comp_enabled(&options->comp) && (c->mode == CM_P2P || child))
+    if (comp_enabled(&options->comp) && (c->mode == CM_P2P || cm_mode_child(c->mode)))
     {
         c->c2.comp_context = comp_init(&options->comp);
     }
@@ -4635,21 +4636,21 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
     do_init_frame_tls(c);
 
     /* init workspace buffers whose size is derived from frame size */
-    if (c->mode == CM_P2P || c->mode == CM_CHILD_TCP)
+    if (c->mode == CM_P2P || cm_mode_child_tcp(c->mode))
     {
         do_init_buffers(c);
     }
 
 #ifdef ENABLE_FRAGMENT
     /* initialize internal fragmentation capability with known frame size */
-    if (options->ce.fragment && (c->mode == CM_P2P || child))
+    if (options->ce.fragment && (c->mode == CM_P2P || cm_mode_child(c->mode)))
     {
         do_init_fragment(c);
     }
 #endif
 
     /* bind the TCP/UDP socket */
-    if (c->mode == CM_P2P || c->mode == CM_TOP || c->mode == CM_CHILD_TCP)
+    if (c->mode == CM_P2P || c->mode == CM_TOP || cm_mode_child_tcp(c->mode))
     {
         do_init_socket_phase1(c);
     }
@@ -4666,7 +4667,7 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
     do_print_data_channel_mtu_parms(c);
 
     /* get local and remote options compatibility strings */
-    if (c->mode == CM_P2P || child)
+    if (c->mode == CM_P2P || cm_mode_child(c->mode))
     {
         do_compute_occ_strings(c);
     }
@@ -4692,7 +4693,7 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
     do_init_server_poll_timeout(c);
 
     /* finalize the TCP/UDP socket */
-    if (c->mode == CM_P2P || c->mode == CM_TOP || c->mode == CM_CHILD_TCP)
+    if (c->mode == CM_P2P || c->mode == CM_TOP || cm_mode_child_tcp(c->mode))
     {
         do_init_socket_phase2(c);
 
@@ -4715,7 +4716,7 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
     do_uid_gid_chroot(c, c->c2.did_open_tun);
 
     /* initialize timers */
-    if (c->mode == CM_P2P || child)
+    if (c->mode == CM_P2P || cm_mode_child(c->mode))
     {
         do_init_timers(c, false);
     }
@@ -4785,7 +4786,7 @@ close_instance(struct context *c)
     /* close event objects */
     do_close_event_set(c);
 
-    if (c->mode == CM_P2P || c->mode == CM_CHILD_TCP || c->mode == CM_CHILD_UDP
+    if (c->mode == CM_P2P || cm_mode_child(c->mode)
         || c->mode == CM_TOP)
     {
 #ifdef USE_COMP
@@ -4911,7 +4912,7 @@ inherit_context_child(struct context *dest, const struct context *src, struct li
     dest->c1.tuntap = src->c1.tuntap;
 
     /* UDP inherits some extra things which TCP does not */
-    if (dest->mode == CM_CHILD_UDP)
+    if (cm_mode_child_udp(dest->mode))
     {
         ASSERT(!dest->c2.link_sockets);
         ASSERT(dest->options.ce.local_list);

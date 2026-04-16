@@ -1000,14 +1000,14 @@ link_socket_init_phase1(struct context *c, int sock_index, int mode)
         port = o->ce.local_port;
     }
 
-    if (c->mode == CM_CHILD_TCP || c->mode == CM_CHILD_UDP)
+    if (cm_mode_child(c->mode))
     {
         struct link_socket *tmp_sock = NULL;
-        if (c->mode == CM_CHILD_TCP)
+        if (cm_mode_child_tcp(c->mode))
         {
             tmp_sock = (struct link_socket *)c->c2.accept_from;
         }
-        else if (c->mode == CM_CHILD_UDP)
+        else if (cm_mode_child_udp(c->mode))
         {
             tmp_sock = c->c2.link_sockets[0];
         }

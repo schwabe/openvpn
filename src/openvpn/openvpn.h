@@ -479,12 +479,16 @@ struct context
 #define CM_P2P       0           /* standalone point-to-point session or client */
 #define CM_TOP       1           /* top level of a multi-client or point-to-multipoint server */
 #define CM_TOP_CLONE 2           /* clone of a CM_TOP context for one thread */
-#define CM_CHILD_UDP 3           /* child context of a CM_TOP or CM_THREAD */
-#define CM_CHILD_TCP 4           /* child context of a CM_TOP or CM_THREAD */
+#define CM_CHILD_UDP 3           /* child context of a CM_TOP */
+#define CM_CHILD_TCP 4           /* child context of a CM_TOP  */
+#define CM_PEER_UDP  5           /* child context of a CM_TOP initiated by us */
+#define CM_PEER_TCP  6           /* child context of a CM_TOP initiated by us */
+
     int mode;                    /**< Role of this context within the
                                   *   OpenVPN process.  Valid values are \c
                                   *   CM_P2P, \c CM_TOP, \c CM_TOP_CLONE,
-                                  *   \c CM_CHILD_UDP, and \c CM_CHILD_TCP. */
+                                  *   \c CM_CHILD_UDP, \c CM_CHILD_TCP.
+                                  *   \c CM_PEER_UDP, \c CM_PEER_TCP. */
 
     struct multi_context *multi; /**< Pointer to the main P2MP context.
                                   *   Non-NULL only when mode == CM_TOP. */
@@ -515,6 +519,34 @@ struct context
     struct context_1 c1;  /**< Level 1 %context. */
     struct context_2 c2;  /**< Level 2 %context. */
 };
+
+static inline bool
+cm_mode_child_tcp(int mode)
+{
+    return mode == CM_CHILD_TCP || mode == CM_PEER_TCP;
+}
+
+static inline bool
+cm_mode_child_udp(int mode)
+{
+    return mode == CM_CHILD_UDP || mode == CM_PEER_UDP;
+}
+
+static inline bool
+cm_mode_child(int mode)
+{
+    return cm_mode_child_udp(mode) || cm_mode_child_tcp(mode);
+}
+
+/**
+ * Return true if the mode context is a connection initiated by this
+ * server (peer)
+ */
+static inline bool
+cm_mode_peer(int mode)
+{
+    return mode == CM_PEER_UDP || mode == CM_PEER_TCP;
+}
 
 /*
  * Check for a signal when inside an event loop
