@@ -1939,7 +1939,8 @@ push_peer_info_peerid(struct buffer *out, const struct tls_multi *multi,
 
     /* In server mode we only add this when the client has announced its
      * support for the feature */
-    if (session->opt->mode != MODE_SERVER || multi->use_asymmetric_peer_id)
+    if (session->opt->mode != MODE_SERVER || multi->use_asymmetric_peer_id
+        || !session->opt->server)
     {
         return buf_printf(out, "ID=%x\n", multi->rx_peer_id);
     }
@@ -2386,6 +2387,17 @@ key_method_2_read(struct buffer *buf, struct tls_multi *multi, struct tls_sessio
             /* Peer has no support for asymmetric peer-id, and DCO currently
              * can only handle symmetric peer IDs */
             multi->tx_peer_id = multi->rx_peer_id;
+        }
+
+        unsigned int iv_proto = extract_iv_proto(multi->peer_info);
+
+        if (iv_proto & IV_PROTO_NCP_P2P && multi->session->opt->push_peer_info_detail < 1)
+        {
+            /* If are currently not sending any peerinfo to the peer but the
+             * (most likely mode == MODE_SERVER) but the peer is using NCP P2P
+             * we also enable sending minimal peerinfo that carries p2p NCP to
+             * allow peers in p2p mode to connect */
+            multi->session->opt->push_peer_info_detail = 1;
         }
     }
 
