@@ -922,6 +922,16 @@ instances.
     Client connection timestamp, formatted as a unix integer date/time
     value. Set prior to execution of the ``--client-connect`` script.
 
+:code:`tls_cipher`
+    The negotiated cipher for the TLS connection. This prefers the IANA
+    name over the OpenSSL name if available.
+
+:code:`tls_version`
+    The TLS version that has been negotiated for the TLS connection.
+
+:code:`tls_group`
+    The TLS group that is used for the TLS connection.
+
 :code:`tls_digest_{n}` / :code:`tls_digest_sha256_{n}`
     Contains the certificate SHA1 / SHA256 fingerprint, where ``n`` is the
     verification level. Only set for TLS connections. Set prior to execution

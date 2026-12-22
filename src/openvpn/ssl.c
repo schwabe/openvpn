@@ -2320,6 +2320,28 @@ export_user_keying_material(struct tls_session *session)
     }
 }
 
+static void
+export_tls_session_parameters(struct tls_session *session)
+{
+    const char *tls_group = tls_get_group_name(&session->key[KS_PRIMARY].ks_ssl);
+    if (tls_group)
+    {
+        setenv_str(session->opt->es, "tls_group", tls_group);
+    }
+
+    const char *tls_version = tls_get_tls_version(&session->key[KS_PRIMARY].ks_ssl);
+    if (tls_version)
+    {
+        setenv_str(session->opt->es, "tls_version", tls_version);
+    }
+
+    const char *tls_cipher = tls_get_negotiated_cipher(&session->key[KS_PRIMARY].ks_ssl);
+    if (tls_cipher)
+    {
+        setenv_str(session->opt->es, "tls_cipher", tls_cipher);
+    }
+}
+
 /**
  * Handle reading key data, peer-info, username/password, OCC
  * from the TLS control channel (cleartext).
@@ -2410,6 +2432,7 @@ key_method_2_read(struct buffer *buf, struct tls_multi *multi, struct tls_sessio
     }
 
     determine_common_acc_protocols(multi, session);
+    export_tls_session_parameters(session);
 
     if (username_len < 0 || password_len < 0)
     {

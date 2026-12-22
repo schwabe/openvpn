@@ -1270,4 +1270,22 @@ load_xkey_provider(void)
     return; /* no external key provider in mbedTLS build */
 }
 
+const char *
+tls_get_group_name(struct key_state_ssl *ks_ssl)
+{
+    /* mbed TLS does not seem to offer an API to return the negotiated group */
+    return NULL;
+}
+
+const char *
+tls_get_tls_version(struct key_state_ssl *ks_ssl)
+{
+    return mbedtls_ssl_get_version(ks_ssl->ctx);
+}
+
+const char *
+tls_get_negotiated_cipher(struct key_state_ssl *ks_ssl)
+{
+    return mbedtls_ssl_get_ciphersuite(ks_ssl->ctx);
+}
 #endif /* defined(ENABLE_CRYPTO_MBEDTLS) */

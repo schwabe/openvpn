@@ -535,4 +535,26 @@ void show_available_curves(void);
  */
 const char *get_ssl_library_version(void);
 
+/**
+ * Returns the name of negotiated group for the TLS session
+ *
+ * @param ks_ssl the TLS context
+ * @return a group name or NULL if not supported
+ */
+const char *
+tls_get_group_name(struct key_state_ssl *ks_ssl);
+
+/**
+ * Return the TLS version as string in the OpenSSL format:
+ * e.g. TLSv1.3, TLSv1.0 etc.
+ */
+const char *
+tls_get_tls_version(struct key_state_ssl *ks_ssl);
+
+/**
+ * Returns the negotiated TLS cipher
+ */
+const char *
+tls_get_negotiated_cipher(struct key_state_ssl *ks_ssl);
+
 #endif /* SSL_BACKEND_H_ */

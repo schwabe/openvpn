@@ -56,13 +56,12 @@ void
 cert_hash_remember(struct tls_session *session, const int cert_depth,
                    const struct buffer *cert_hash)
 {
-    assert_false(true);
 }
 
 result_t
 verify_cert(struct tls_session *session, openvpn_x509_cert_t *cert, int cert_depth)
 {
-    return FAILURE;
+    return SUCCESS;
 }
 
 void

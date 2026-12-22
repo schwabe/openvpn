@@ -2527,6 +2527,49 @@ print_tls_key_agreement_group(SSL *ssl, char *buf, size_t buflen)
 }
 #endif
 
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L || defined(OPENSSL_IS_AWSLC)
+const char *
+tls_get_group_name(struct key_state_ssl *ks_ssl)
+{
+    return SSL_get0_group_name(ks_ssl->ssl);
+}
+#else
+const char *
+tls_get_group_name(struct key_state_ssl *ks_ssl)
+{
+    return NULL;
+}
+#endif
+
+
+const char *
+tls_get_tls_version(struct key_state_ssl *ks_ssl)
+{
+    return SSL_get_version(ks_ssl->ssl);
+}
+
+const char *
+tls_get_negotiated_cipher(struct key_state_ssl *ks_ssl)
+{
+    const SSL_CIPHER *cipher = SSL_get_current_cipher(ks_ssl->ssl);
+    if (!cipher)
+    {
+        return NULL;
+    }
+
+    const char *cipher_name = SSL_CIPHER_get_name(cipher);
+    const tls_cipher_name_pair *pair = tls_get_cipher_name_pair(cipher_name, strlen(cipher_name));
+    if (pair)
+    {
+        return pair->iana_name;
+    }
+    else
+    {
+        return cipher_name;
+    }
+}
+
+
 /* **************************************
  *
  * Information functions

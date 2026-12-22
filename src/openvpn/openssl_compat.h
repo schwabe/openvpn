@@ -205,6 +205,20 @@ SSL_get0_group_name(SSL *s)
     int nid = (int)SSL_get_negotiated_group(s);
     return SSL_group_to_name(s, nid);
 }
+#elif defined(OPENSSL_IS_AWSLC)
+static inline const char *
+SSL_get0_group_name(SSL *s)
+{
+    int nid = SSL_get_negotiated_group(s);
+
+    /* if it is an unknown group, handle the same as not being able to
+     * get a group */
+    if (nid & TLSEXT_nid_unknown)
+    {
+        return NULL;
+    }
+    return OBJ_nid2sn(nid);
+}
 #endif
 
 /* Introduced in OpenSSL 3.6.0 */

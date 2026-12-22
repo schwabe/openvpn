@@ -132,6 +132,37 @@ static const char *const unittest_key =
     "cYmo67DlvSOi496T3zrgvp1HKfHD5ohMyvzw0+e8lmjJqJjn+PegMkM=\n"
     "-----END PRIVATE KEY-----\n";
 
+/* Server certificate
+ * generated using
+ *
+ * openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -keyout - \
+ * -noenc -sha256 -days 3650 -subj '/CN=ovpn-test-server-secp384r1'  -nodes \
+ * -addext 'subjectAltName=DNS:unittest-server.example.com' \
+ * -addext 'extendedKeyUsage=serverAuth'
+ */
+static const char *const unittest_cert_server =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIB+DCCAX6gAwIBAgIUVNDrEbqsJFBzNCJyEJ1lQ1etFAQwCgYIKoZIzj0EAwIw\n"
+    "JTEjMCEGA1UEAwwab3Zwbi10ZXN0LXNlcnZlci1zZWNwMzg0cjEwHhcNMjYxMjIy\n"
+    "MjAwMzUyWhcNMzYxMjE5MjAwMzUyWjAlMSMwIQYDVQQDDBpvdnBuLXRlc3Qtc2Vy\n"
+    "dmVyLXNlY3AzODRyMTB2MBAGByqGSM49AgEGBSuBBAAiA2IABNyC8BNatLDX1OGG\n"
+    "+GXepenSqjUfxzp8RrH2kE6n4MAFB+g0UWsb0MobIpw7CeN3AAAUYHdLS0NdiHaz\n"
+    "U8wEk+CjVyclxOH5+NEuLAPLFLd2fYyOTositgY/qBYxmINLo6NvMG0wHQYDVR0O\n"
+    "BBYEFK77vfxq8Uyd6a/Oaj1yTF7uLFrYMA8GA1UdEwEB/wQFMAMBAf8wJgYDVR0R\n"
+    "BB8wHYIbdW5pdHRlc3Qtc2VydmVyLmV4YW1wbGUuY29tMBMGA1UdJQQMMAoGCCsG\n"
+    "AQUFBwMBMAoGCCqGSM49BAMCA2gAMGUCMQC/WdHz/ump/zrvVUVi2VBH198+HUEk\n"
+    "cyWJ5WModJkQc8B41JL+JTbNX62EtwM8Da0CMC6YbgSbZvCsg5SQTW3pJ8R0NLVM\n"
+    "Qyd84vgdJv7hbq/Yy+1Aw//Fuym7JJPtRtTNUw==\n"
+    "-----END CERTIFICATE-----\n";
+
+static const char *const unittest_key_server =
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDAGLjLho5uLQGeVJ2Nt\n"
+    "Dk/TQDG0k8wBWugHPMgL0r1u+4pkN9M5p2HYsRtSR4o5MiOhZANiAATcgvATWrSw\n"
+    "19Thhvhl3qXp0qo1H8c6fEax9pBOp+DABQfoNFFrG9DKGyKcOwnjdwAAFGB3S0tD\n"
+    "XYh2s1PMBJPgo1cnJcTh+fjRLiwDyxS3dn2Mjk6LIrYGP6gWMZiDS6M=\n"
+    "-----END PRIVATE KEY-----\n";
+
 
 static struct
 {
@@ -1145,6 +1176,186 @@ ssl_test_extract_peer_info(void **state)
     gc_free(&gc);
 }
 
+static inline bool
+xfer_oneway(struct key_state_ssl *sender, struct key_state_ssl *recv, struct buffer *send_recv_buf)
+{
+    uint8_t ct_buf[1024];
+    struct buffer ct_buffer = { 0 };
+    buf_set_write(&ct_buffer, ct_buf, sizeof(ct_buf));
+
+    int ret = key_state_read_ciphertext(sender, &ct_buffer);
+    assert_int_not_equal(ret, -1);
+
+    if (ret == 1)
+    {
+        assert_int_equal(key_state_write_ciphertext(recv, &ct_buffer), 1);
+    }
+
+    int ret_read = key_state_read_plaintext(sender, send_recv_buf);
+    if (ret_read == -1)
+    {
+        msg(M_INFO, "error during key_state_read_plaintext");
+        return false;
+    }
+
+    if (ret == 1 || ret_read == 1)
+    {
+        return true;
+    }
+
+    return false;
+}
+
+static void
+xfer(struct key_state_ssl *sender, struct key_state_ssl *receiver, struct buffer *send_read_buf, struct buffer *recv_read_buf)
+{
+    while (xfer_oneway(sender, receiver, send_read_buf) || xfer_oneway(receiver, sender, recv_read_buf))
+    {
+        /* as long as both sides exchange data, keep passing data back and forth */
+    }
+}
+
+/* Helper to make the function to free
+ * the context*/
+static void
+tls_ctx_free_helper(void *ctx)
+{
+    tls_ctx_free(ctx);
+    free(ctx);
+}
+
+struct key_state_ssl *
+init_keystate_ssl(struct gc_arena *gc, bool is_server)
+{
+    struct tls_root_ctx *ctx;
+    ALLOC_OBJ_CLEAR(ctx, struct tls_root_ctx);
+
+    tls_ctx_new(ctx);
+
+    /* use default profile. mbed TLS requires this to work */
+    tls_ctx_set_cert_profile(ctx, NULL);
+
+    if (is_server)
+    {
+        tls_ctx_load_cert_file(ctx, unittest_cert_server, true);
+        assert_int_equal(tls_ctx_load_priv_file(ctx, unittest_key_server, true), 0);
+    }
+    else
+    {
+        tls_ctx_load_cert_file(ctx, unittest_cert, true);
+        assert_int_equal(tls_ctx_load_priv_file(ctx, unittest_key, true), 0);
+    }
+    assert_true(tls_ctx_initialised(ctx));
+    gc_addspecial(ctx, &tls_ctx_free_helper, gc);
+
+    struct key_state_ssl *ks_ssl;
+    ALLOC_OBJ_CLEAR_GC(ks_ssl, struct key_state_ssl, gc);
+
+    struct tls_session *session;
+    ALLOC_OBJ_CLEAR_GC(session, struct tls_session, gc);
+
+    struct tls_options *tls_opt;
+    ALLOC_OBJ_CLEAR_GC(tls_opt, struct tls_options, gc);
+
+    /* session is used for the verify callback. We disable certificate
+     * check here together with the verify_cert function
+     * in mock_ssl_dependencies.c */
+    session->opt = tls_opt;
+    session->opt->ssl_ctx = ctx;
+    session->opt->verify_hash_no_ca = true;
+
+    // assert_true(tls_ctx_set_options(ctx, SSLF_CLIENT_CERT_OPTIONAL));
+
+    key_state_ssl_init(ks_ssl, ctx, is_server, session);
+    return ks_ssl;
+}
+
+static void
+test_ssl_handshake(void **state)
+{
+    mock_set_print_debug_level(1023);
+    x_debug_level = 7;
+    (void)state;
+    struct gc_arena gc = gc_new();
+
+
+    struct key_state_ssl *ks_ssl_client = init_keystate_ssl(&gc, false);
+    struct key_state_ssl *ks_ssl_server = init_keystate_ssl(&gc, true);
+
+
+    const int max_ssl_iterations = 50;
+
+    struct buffer read_client = alloc_buf_gc(1024, &gc);
+    struct buffer read_server = alloc_buf_gc(1024, &gc);
+
+    buf_clear(&read_client);
+    buf_clear(&read_server);
+
+    for (int i = 0; i < max_ssl_iterations; i++)
+    {
+        xfer(ks_ssl_client, ks_ssl_server, &read_client, &read_server);
+    }
+
+    assert_int_equal(buf_len(&read_client), 0);
+    assert_int_equal(buf_len(&read_server), 0);
+
+    /* check if our TLS connection is established and can exchange data */
+    const char *hello_world = "hello world!";
+    const char *hello_back = "hello back from server";
+
+    assert_int_equal(key_state_write_plaintext_const(ks_ssl_client, (uint8_t *)hello_world, (int)strlen(hello_world)), 1);
+    assert_int_equal(key_state_write_plaintext_const(ks_ssl_server, (uint8_t *)hello_back, (int)strlen(hello_back)), 1);
+
+    for (int i = 0; i < 5; i++)
+    {
+        xfer(ks_ssl_client, ks_ssl_server, &read_client, &read_server);
+    }
+
+    assert_string_equal(buf_cstr(&read_server), hello_world);
+    assert_string_equal(buf_cstr(&read_client), hello_back);
+
+    const char *tls_version = tls_get_tls_version(ks_ssl_client);
+    const char *tls_version_serv = tls_get_tls_version(ks_ssl_server);
+
+    assert_string_equal(tls_version, tls_version_serv);
+    assert_string_equal(tls_version, "TLSv1.3");
+
+    const char *tls_group = tls_get_group_name(ks_ssl_client);
+
+#if !defined(ENABLE_CRYPTO_MBEDTLS) && !defined(LIBRESSL_VERSION_NUMBER)
+    /* TLS group is not implemented in mbed TLS or LibreSSL */
+    /* Expected groups: FIPS (secp256r1), common hybrid PQC group (X25519MLKEM768),
+     * common non-PCQ group (X25519) */
+    const char *tls_group_serv = tls_get_group_name(ks_ssl_server);
+    assert_string_equal(tls_group, tls_group_serv);
+
+    if (strcmp(tls_group, "secp256r1") && strcmp(tls_group, "X25519MLKEM768")
+        && strcmp(tls_group, "x25519"))
+    {
+        assert_string_equal(tls_group, "(uncommon cipher or error)");
+    }
+#else
+    assert_null(tls_group);
+#endif
+
+    const char *tls_cipher = tls_get_negotiated_cipher(ks_ssl_client);
+    const char *tls_cipher_serv = tls_get_negotiated_cipher(ks_ssl_server);
+
+    assert_string_equal(tls_cipher, tls_cipher_serv);
+    /* in mbed TLS TLS cipher does not seem to work and always returns NULL. */
+    if (strcmp(tls_cipher, "TLS_AES_256_GCM_SHA384") && strcmp(tls_cipher, "TLS_CHACHA20_POLY1305_SHA256")
+        && strcmp(tls_cipher, "TLS_AES_128_GCM_SHA256")
+        && strcmp(tls_cipher, "TLS1-3-CHACHA20-POLY1305-SHA256"))
+    {
+        assert_string_equal(tls_cipher, "(unexpected tls cipher in unit test");
+    }
+
+    key_state_ssl_free(ks_ssl_client);
+    key_state_ssl_free(ks_ssl_server);
+
+    gc_free(&gc);
+}
+
 int
 main(void)
 {
@@ -1178,7 +1389,8 @@ main(void)
         cmocka_unit_test(test_parse_acc_parameters),
         cmocka_unit_test(test_acc_common_protocols),
         cmocka_unit_test(test_acc_send_message),
-        cmocka_unit_test(test_list_intersection)
+        cmocka_unit_test(test_list_intersection),
+        cmocka_unit_test(test_ssl_handshake)
     };
 
 #if defined(ENABLE_CRYPTO_OPENSSL)
